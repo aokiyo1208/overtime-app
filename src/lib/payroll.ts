@@ -125,35 +125,21 @@ async function ctxFor(ym: string, ctx?: Ctx, conn: DB | Tx = db): Promise<Ctx> {
   return { settings: await getSettings(conn), holidays: await getHolidayMap(first, last, conn) };
 }
 
-/** 月次の給与計算に使う各時間区分を15分単位で切り上げる。 */
-function payrollTotals(actual: MonthTotals, premiumForInner: boolean): MonthTotals {
-  const unit = 15;
-  const roundUp = (minutes: number) => Math.ceil(minutes / unit) * unit;
-  const innerMinutes = roundUp(actual.innerMinutes);
-  const statutoryMinutes = roundUp(actual.statutoryMinutes);
-  const over60Minutes = roundUp(actual.over60Minutes);
-  const nightMinutes = roundUp(actual.nightMinutes);
-  const holidayMinutes = roundUp(actual.holidayMinutes);
-  return {
-    innerMinutes,
-    statutoryMinutes,
-    over60Minutes,
-    nightMinutes,
-    holidayMinutes,
-    weighted100:
-      innerMinutes * (premiumForInner ? 125 : 100) +
-      statutoryMinutes * 125 +
-      over60Minutes * 25 +
-      nightMinutes * 25 +
-      holidayMinutes * 135,
-  };
+/** 休憩を差し引いた各実績区間について、完了した15分だけを給与に計上する。 */
+function payableSegment(segment: Segment): Segment {
+  const minute = 60_000;
+  const block = 15 * minute;
+  const workStart = segment.start.getTime() + Math.max(0, segment.breakMinutes) * minute;
+  const elapsed = Math.max(0, segment.end.getTime() - workStart);
+  const payable = Math.floor(elapsed / block) * block;
+  return { ...segment, end: new Date(workStart + payable) };
 }
 
 /** 1人・1か月の集計（その時点の給与マスタで計算） */
 export async function computeEmployeeMonth(employee: EmpLite, ym: string, ctx?: Ctx, conn: DB | Tx = db): Promise<EmployeeMonth> {
   const { settings, holidays } = await ctxFor(ym, ctx, conn);
-  const actual = calcMonth(toSegments(await monthRequests(employee.id, ym, conn), settings, holidays), settings);
-  const totals = payrollTotals(actual, settings.premiumForInner);
+  const segments = toSegments(await monthRequests(employee.id, ym, conn), settings, holidays);
+  const totals = calcMonth(segments.map(payableSegment), settings);
   const sal = await salaryFor(employee.id, ym, conn);
   if (!sal) return { employee, ym, totals, hourlyRate: null, amount: null, payType: null };
   return {
