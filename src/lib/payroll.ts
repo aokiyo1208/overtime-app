@@ -125,10 +125,35 @@ async function ctxFor(ym: string, ctx?: Ctx, conn: DB | Tx = db): Promise<Ctx> {
   return { settings: await getSettings(conn), holidays: await getHolidayMap(first, last, conn) };
 }
 
+/** 月次の給与計算に使う各時間区分を15分単位で切り上げる。 */
+function payrollTotals(actual: MonthTotals, premiumForInner: boolean): MonthTotals {
+  const unit = 15;
+  const roundUp = (minutes: number) => Math.ceil(minutes / unit) * unit;
+  const innerMinutes = roundUp(actual.innerMinutes);
+  const statutoryMinutes = roundUp(actual.statutoryMinutes);
+  const over60Minutes = roundUp(actual.over60Minutes);
+  const nightMinutes = roundUp(actual.nightMinutes);
+  const holidayMinutes = roundUp(actual.holidayMinutes);
+  return {
+    innerMinutes,
+    statutoryMinutes,
+    over60Minutes,
+    nightMinutes,
+    holidayMinutes,
+    weighted100:
+      innerMinutes * (premiumForInner ? 125 : 100) +
+      statutoryMinutes * 125 +
+      over60Minutes * 25 +
+      nightMinutes * 25 +
+      holidayMinutes * 135,
+  };
+}
+
 /** 1人・1か月の集計（その時点の給与マスタで計算） */
 export async function computeEmployeeMonth(employee: EmpLite, ym: string, ctx?: Ctx, conn: DB | Tx = db): Promise<EmployeeMonth> {
   const { settings, holidays } = await ctxFor(ym, ctx, conn);
-  const totals = calcMonth(toSegments(await monthRequests(employee.id, ym, conn), settings, holidays), settings);
+  const actual = calcMonth(toSegments(await monthRequests(employee.id, ym, conn), settings, holidays), settings);
+  const totals = payrollTotals(actual, settings.premiumForInner);
   const sal = await salaryFor(employee.id, ym, conn);
   if (!sal) return { employee, ym, totals, hourlyRate: null, amount: null, payType: null };
   return {
@@ -203,8 +228,9 @@ export async function agreementStats(employee: EmpLite, ym: string) {
 
   const months: { ym: string; statutory: number; withHoliday: number }[] = [];
   for (let cur = ym, i = 0; i < 12; cur = shiftYm(cur, -1), i++) {
-    const r = await computeEmployeeMonth(employee, cur);
-    months.push({ ym: cur, statutory: r.totals.statutoryMinutes, withHoliday: r.totals.statutoryMinutes + r.totals.holidayMinutes });
+    const { holidays } = await ctxFor(cur);
+    const actual = calcMonth(toSegments(await monthRequests(employee.id, cur), s, holidays), s);
+    months.push({ ym: cur, statutory: actual.statutoryMinutes, withHoliday: actual.statutoryMinutes + actual.holidayMinutes });
   }
   const inYear = months.filter((x) => x.ym >= startYm);
   let maxAvg = 0;
