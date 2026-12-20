@@ -7,6 +7,7 @@ import {
   calcMonth,
   effectiveInterval,
   hourlyRate,
+  overlapsScheduledHours,
   overtimePay,
   type DayType,
   type MonthTotals,
@@ -38,6 +39,16 @@ export function dayTypeOf(ymd: string, s: Setting, holidays: Map<string, boolean
     .map((x) => Number(x.trim()))
     .filter((x) => !Number.isNaN(x));
   return company.includes(wd) ? "companyHoliday" : "workday";
+}
+
+export const SCHEDULED_HOURS_MESSAGE = "平日の9:00〜18:00は所定の勤務時間のため、残業にできません。18:00以降の時間帯にしてください。";
+
+/** 平日の所定勤務時間（9〜18時）に重なる時間帯か。休日は常に false。 */
+export async function overlapsWorkingHours(workDate: string, start: Date, end: Date, conn: DB | Tx = db): Promise<boolean> {
+  if (!overlapsScheduledHours(workDate, start, end)) return false;
+  const settings = await getSettings(conn);
+  const holidays = await getHolidayMap(workDate, workDate, conn);
+  return dayTypeOf(workDate, settings, holidays) === "workday";
 }
 
 export const DAY_TYPE_LABEL: Record<DayType, string> = {

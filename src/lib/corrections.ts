@@ -3,6 +3,7 @@ import { employees, overtimeRequests, timeCorrectionRequests, timeRecords } from
 import type { DB, Tx } from "./db";
 import { logChange } from "./audit";
 import { CorrectionError, recordSnapshot, snapshotMatches, validateCancellationReason, validateCorrection } from "./correction-validation";
+import { overlapsWorkingHours, SCHEDULED_HOURS_MESSAGE } from "./payroll";
 import { activeTimeRecord } from "./time-record";
 import { lockedRequest, monthClosed } from "./work-lock";
 async function actor(tx: Tx, employeeId: string, admin = false) {
@@ -34,6 +35,7 @@ export async function createCorrection(database: DB, employeeId: string, request
     if (current?.correctionRequest) throw new CorrectionError("以前の修正依頼が対応待ちです。管理者に確認してください。");
     const proposed = validateCorrection(input, request.workDate, now);
     if (current?.endedAt && proposed.startedAt.getTime() === current.startedAt.getTime() && proposed.endedAt.getTime() === current.endedAt.getTime() && proposed.breakMinutes === current.breakMinutes) throw new CorrectionError("現在の打刻と同じ内容です。修正する日時や休憩時間を確認してください。");
+    if (await overlapsWorkingHours(request.workDate, proposed.startedAt, proposed.endedAt, tx)) throw new CorrectionError(SCHEDULED_HOURS_MESSAGE);
     await ensureNoOverlap(tx, employeeId, requestId, proposed.startedAt, proposed.endedAt);
     const [created] = await tx.insert(timeCorrectionRequests).values({ kind: "CORRECT", requestId, employeeId, ...recordSnapshot(current), proposedStartedAt: proposed.startedAt, proposedEndedAt: proposed.endedAt, proposedBreakMinutes: proposed.breakMinutes, reason: proposed.reason }).returning();
     await logChange(tx, { table: "time_correction_requests", id: created.id, by: employeeId, after: created, reason: "打刻修正を申請" });

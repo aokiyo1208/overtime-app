@@ -7,7 +7,10 @@ vi.mock("@/lib/session", () => ({ requireAdmin: async () => ({ id: "admin" }), r
 vi.mock("@/lib/notify", () => ({ notify: vi.fn() }));
 import { db } from "./db";
 import * as t from "@/db/schema";
-import { createRequest } from "@/app/(member)/actions";
+import { createRequest, startStamp } from "@/app/(member)/actions";
+import { createCorrection } from "./corrections";
+import { correctRecord } from "@/app/admin/actions";
+import { jstDateTime } from "./time";
 
 const enabled = process.env.CLOCK_INTEGRATION === "1";
 const fd = (v: Record<string, string>) => { const f = new FormData(); for (const [k, x] of Object.entries({ task: "書類作成", reason: "検証", ...v })) f.set(k, x); return f; };
@@ -62,5 +65,35 @@ describe.skipIf(!enabled)("overtime request hours integration (disposable loopba
     await submit({ workDate: WEEKDAY, start: "17:00", end: "19:00" });
     expect(await submit({ workDate: WEEKDAY, start: "18:00", end: "19:00" })).toBe("OK");
     expect((await db.query.overtimeRequests.findMany({ where: eq(t.overtimeRequests.employeeId, "member") }))).toHaveLength(1);
+  });
+
+  it("打刻の修正申請で9〜18時に重なる時間は拒否される", async () => {
+    const day = "2026-12-14"; // 月曜・過去日
+    await db.insert(t.overtimeRequests).values({ id: "r1", employeeId: "member", workDate: day, plannedStart: jstDateTime(day, "18:00"), plannedEnd: jstDateTime(day, "20:00"), task: "x", reason: "y", status: "APPROVED" });
+    const input = (start: string, end: string) => ({ startDate: day, start, endDate: day, end, breakMinutes: "0", reason: "打刻を忘れたため" });
+    await expect(createCorrection(db, "member", "r1", input("17:00", "20:00"))).rejects.toThrow("18:00以降");
+    await expect(createCorrection(db, "member", "r1", input("18:00", "20:00"))).resolves.toMatchObject({ status: "PENDING" });
+  });
+  it("管理者の打刻修正でも9〜18時に重なる時間は拒否される", async () => {
+    const day = "2026-12-14";
+    await db.insert(t.overtimeRequests).values({ id: "r2", employeeId: "member", workDate: day, plannedStart: jstDateTime(day, "18:00"), plannedEnd: jstDateTime(day, "20:00"), task: "x", reason: "y", status: "APPROVED" });
+    await db.insert(t.timeRecords).values({ id: "rec2", requestId: "r2", employeeId: "member", startedAt: jstDateTime(day, "18:00"), endedAt: jstDateTime(day, "20:00") });
+    const run = async (start: string, end: string) => { const f = new FormData(); f.set("recordId", "rec2"); f.set("start", start); f.set("end", end); f.set("breakMinutes", "0"); f.set("reason", "検証"); f.set("to", "/admin/employees"); try { await correctRecord(f); } catch (e) { return decodeURIComponent(String(e)); } return "NO_REDIRECT"; };
+    expect(await run("16:00", "20:00")).toContain("18:00以降");
+    expect(await run("18:30", "20:00")).toContain("打刻を修正しました");
+  });
+  it("平日の日中は開始打刻できず、18時以降なら打刻できる", async () => {
+    const day = "2026-12-21"; // 月曜
+    await db.insert(t.overtimeRequests).values({ id: "r3", employeeId: "member", workDate: day, plannedStart: jstDateTime(day, "18:00"), plannedEnd: jstDateTime(day, "20:00"), task: "x", reason: "y", status: "APPROVED" });
+    const stamp = async () => { const f = new FormData(); f.set("id", "r3"); try { await startStamp(f); } catch (e) { return decodeURIComponent(String(e)); } return "NO_REDIRECT"; };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-21T10:00:00+09:00"));
+      expect(await stamp()).toContain("勤務時間のため");
+      expect(await db.query.timeRecords.findFirst({ where: eq(t.timeRecords.requestId, "r3") })).toBeUndefined();
+      vi.setSystemTime(new Date("2026-12-21T18:30:00+09:00"));
+      await stamp();
+      expect(await db.query.timeRecords.findFirst({ where: eq(t.timeRecords.requestId, "r3") })).toBeDefined();
+    } finally { vi.useRealTimers(); }
   });
 });

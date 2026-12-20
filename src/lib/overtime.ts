@@ -80,11 +80,15 @@ export function calcMonth(segments: Segment[], rules: Rules): MonthTotals {
   const innerUsed = new Map<string, number>();
   let statutoryCount = 0;
 
+  // 平日の所定勤務時間（9〜18時）は残業として数えない（打刻・修正のどこから入っても計上しない）
   const sorted = [...segments].sort((a, b) => a.start.getTime() - b.start.getTime());
   for (const seg of sorted) {
     const total = Math.floor((seg.end.getTime() - seg.start.getTime()) / MINUTE);
+    const winStart = jstDateTime(seg.workDate, WORK_START_HM).getTime();
+    const winEnd = jstDateTime(seg.workDate, WORK_END_HM).getTime();
     for (let i = Math.max(0, seg.breakMinutes); i < total; i++) {
       const t = new Date(seg.start.getTime() + i * MINUTE);
+      if (seg.dayType === "workday" && t.getTime() >= winStart && t.getTime() < winEnd) continue;
       const night = isNight(t);
       let rate: number;
 

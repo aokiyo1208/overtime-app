@@ -7,8 +7,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { employees, overtimeRequests, timeRecords } from "@/db/schema";
 import { requireUser } from "@/lib/session";
-import { dayTypeOf, getHolidayMap, getSettings, isMonthClosed } from "@/lib/payroll";
-import { excessMinutes, overlapsScheduledHours } from "@/lib/overtime";
+import { isMonthClosed, overlapsWorkingHours, SCHEDULED_HOURS_MESSAGE } from "@/lib/payroll";
+import { excessMinutes } from "@/lib/overtime";
 import { fmtDateShort, jstDateTime, todayYmd, ymOf } from "@/lib/time";
 import { notify } from "@/lib/notify";
 import { logChange } from "@/lib/audit";
@@ -51,11 +51,7 @@ export async function createRequest(fd: FormData) {
   if (plannedEnd.getTime() - plannedStart.getTime() > 16 * 3600_000) back("/request", "err", "1回の申請は16時間以内にしてください。");
 
   // 平日は所定勤務時間（9〜18時）に重なる申請を受け付けない。休日は時間帯を問わない。
-  const settings = await getSettings();
-  const holidays = await getHolidayMap(workDate, workDate);
-  if (dayTypeOf(workDate, settings, holidays) === "workday" && overlapsScheduledHours(workDate, plannedStart, plannedEnd)) {
-    back("/request", "err", "平日の9:00〜18:00は所定の勤務時間です。残業の申請は18:00以降の時間帯で出してください。");
-  }
+  if (await overlapsWorkingHours(workDate, plannedStart, plannedEnd)) back("/request", "err", SCHEDULED_HOURS_MESSAGE);
 
   await db.transaction(async (tx) => {
     await lockMonth(tx, ymOf(workDate));
@@ -126,6 +122,7 @@ export async function startStamp(fd: FormData) {
     if (await monthClosed(tx, req.workDate)) back("/", "err", "この月は締め済みです。");
     if (await pendingCorrection(tx, req.id)) back("/", "err", "打刻修正の承認待ちです。打刻する場合は修正申請を先に取り消してください。");
     const startedAt = new Date();
+    if (await overlapsWorkingHours(req.workDate, startedAt, new Date(startedAt.getTime() + 60_000), tx)) back("/", "err", "平日の9:00〜18:00は所定の勤務時間のため、残業の打刻はできません。18:00以降に打刻してください。");
     if (stored) {
       const values = { startedAt, endedAt: null, breakMinutes: 0, excessStatus: "NONE" as const, correctionRequest: null, corrected: false, voidedAt: null };
       await tx.update(timeRecords).set(values).where(eq(timeRecords.id, stored.id));

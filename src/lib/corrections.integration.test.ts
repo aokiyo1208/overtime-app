@@ -122,10 +122,10 @@ describe.skipIf(!enabled)("clock correction integration (disposable loopback Pos
     await expect(createCorrection(db, "member", "req", input())).rejects.toThrow("確定済み"); await expect(decideCorrection(db, "admin", c.id, true)).rejects.toThrow("確定済み"); await expect(withdrawCorrection(db, "member", c.id)).rejects.toThrow("確定済み");
   });
   it("requires fresh excess approval when expanding an approved interval", async () => {
-    await addRecord({ startedAt: at("17:00"), endedAt: at("21:00"), excessStatus: "APPROVED" }); const c = await createCorrection(db, "member", "req", input({ start: "16:00", end: "21:00" })); await decideCorrection(db, "admin", c.id, true); expect((await actual())?.excessStatus).toBe("PENDING");
+    await addRecord({ startedAt: at("18:00"), endedAt: at("21:00"), excessStatus: "APPROVED" }); const c = await createCorrection(db, "member", "req", input({ start: "18:00", end: "22:00" })); await decideCorrection(db, "admin", c.id, true); expect((await actual())?.excessStatus).toBe("PENDING");
   });
   it("preserves excess approval only inside previously covered interval", async () => {
-    await addRecord({ startedAt: at("16:00"), endedAt: at("22:00"), excessStatus: "APPROVED" }); const c = await createCorrection(db, "member", "req", input({ start: "17:00", end: "21:00" })); await decideCorrection(db, "admin", c.id, true); expect((await actual())?.excessStatus).toBe("APPROVED");
+    await addRecord({ startedAt: at("18:00"), endedAt: at("22:00"), excessStatus: "APPROVED" }); const c = await createCorrection(db, "member", "req", input({ start: "18:00", end: "21:00" })); await decideCorrection(db, "admin", c.id, true); expect((await actual())?.excessStatus).toBe("APPROVED");
   });
   it("clears excess status when correction is fully inside plan", async () => {
     await addRecord({ startedAt: at("17:00"), endedAt: at("21:00"), excessStatus: "APPROVED" }); const c = await createCorrection(db, "member", "req", input()); await decideCorrection(db, "admin", c.id, true); expect((await actual())?.excessStatus).toBe("NONE");

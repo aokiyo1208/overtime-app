@@ -7,7 +7,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import * as t from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
-import { computeEmployeeMonth, getHolidayMap, getSettings, isMonthClosed, type EmployeeMonth } from "@/lib/payroll";
+import { computeEmployeeMonth, getHolidayMap, getSettings, isMonthClosed, overlapsWorkingHours, SCHEDULED_HOURS_MESSAGE, type EmployeeMonth } from "@/lib/payroll";
 import { logChange } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { domainsLabel, isAllowedEmail } from "@/lib/domains";
@@ -112,6 +112,7 @@ export async function correctRecord(fd: FormData) {
     if (await pendingCorrection(tx, req.id)) back(to, "err", "打刻修正の承認待ちです。先に修正申請を判断してください。");
     const startedAt = jstDateTime(req.workDate, startHm); let endedAt = jstDateTime(req.workDate, endHm);
     if (endedAt <= startedAt) endedAt = new Date(endedAt.getTime() + 24 * 3600_000);
+    if (await overlapsWorkingHours(req.workDate, startedAt, endedAt, tx)) back(to, "err", SCHEDULED_HOURS_MESSAGE);
     const before = { startedAt: rec.startedAt, endedAt: rec.endedAt, breakMinutes: rec.breakMinutes };
     const exceeds = startedAt < req.plannedStart || endedAt > req.plannedEnd;
     await tx.update(t.timeRecords).set({ startedAt, endedAt, breakMinutes, corrected: true, correctionRequest: null, excessStatus: exceeds ? (rec.excessStatus === "APPROVED" ? "APPROVED" : "PENDING") : "NONE" }).where(eq(t.timeRecords.id, id));

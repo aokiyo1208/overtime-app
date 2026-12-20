@@ -41,7 +41,7 @@ describe("calcMonth の区分", () => {
   });
 
   it("所定7.5時間なら、1日30分までは法定内残業", () => {
-    const t = calcMonth([seg("2026-09-01", "17:30", 60), seg("2026-09-01", "20:00", 60)], { dailyMinutes: 450, premiumForInner: false });
+    const t = calcMonth([seg("2026-09-01", "18:00", 60), seg("2026-09-01", "20:00", 60)], { dailyMinutes: 450, premiumForInner: false });
     expect(t.innerMinutes).toBe(30);
     expect(t.statutoryMinutes).toBe(90);
     expect(t.weighted100).toBe(30 * 100 + 90 * 125);
@@ -134,4 +134,23 @@ describe("overlapsScheduledHours（9〜18時は申請不可）", () => {
   it("9時前に終わる早出はOK", () => expect(t("07:00", "09:00")).toBe(false));
   it("8:00〜10:00は重なる", () => expect(t("08:00", "10:00")).toBe(true));
   it("日またぎの深夜はOK", () => expect(t("22:00", "02:00")).toBe(false));
+});
+
+describe("calcMonth は平日の9〜18時を残業に数えない", () => {
+  it("17:00〜19:00 は 18:00〜19:00 の60分だけ数える", () => {
+    const r = calcMonth([seg("2026-12-21", "17:00", 120)], STD);
+    expect(r.innerMinutes + r.statutoryMinutes).toBe(60);
+  });
+  it("10:00〜12:00 は 0分", () => {
+    const r = calcMonth([seg("2026-12-21", "10:00", 120)], STD);
+    expect(r.innerMinutes + r.statutoryMinutes + r.weighted100).toBe(0);
+  });
+  it("所定休日・法定休日は日中も数える", () => {
+    expect(calcMonth([seg("2026-12-20", "10:00", 120, "companyHoliday")], STD).statutoryMinutes).toBe(120);
+    expect(calcMonth([seg("2026-12-20", "10:00", 120, "legalHoliday")], STD).holidayMinutes).toBe(120);
+  });
+  it("早出 07:00〜10:00 は 07:00〜09:00 の120分だけ", () => {
+    const r = calcMonth([seg("2026-12-21", "07:00", 180)], STD);
+    expect(r.innerMinutes + r.statutoryMinutes).toBe(120);
+  });
 });
