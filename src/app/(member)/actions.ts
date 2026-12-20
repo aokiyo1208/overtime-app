@@ -5,12 +5,12 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { employees, overtimeRequests, timeRecords } from "@/db/schema";
+import { overtimeRequests, timeRecords } from "@/db/schema";
 import { requireUser } from "@/lib/session";
 import { isMonthClosed } from "@/lib/payroll";
 import { excessMinutes } from "@/lib/overtime";
 import { fmtDateShort, jstDateTime, todayYmd, ymOf } from "@/lib/time";
-import { notify } from "@/lib/notify";
+import { notifyAdmins } from "@/lib/notify-admins";
 import { logChange } from "@/lib/audit";
 import { lockMonth, lockEmployee, lockedRequest, monthClosed } from "@/lib/work-lock";
 import { activeTimeRecord } from "@/lib/time-record";
@@ -18,12 +18,6 @@ import { pendingCorrection } from "@/lib/corrections";
 
 function back(path: string, kind: "msg" | "err", text: string): never {
   redirect(`${path}?${kind}=${encodeURIComponent(text)}`);
-}
-
-/** 管理者あての通知に載せる承認画面のURL。APP_URL を優先し、なければVercelの本番ドメインを使う。 */
-function approvalsUrl(): string | null {
-  const base = process.env.APP_URL?.trim() || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
-  return base ? `${base.replace(/\/+$/, "")}/admin/approvals` : null;
 }
 
 const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
@@ -75,18 +69,7 @@ export async function createRequest(fd: FormData) {
   });
   });
   // 管理者へ申請があったことを知らせる。送れなくても申請は成立させる。
-  try {
-    const admins = await db.query.employees.findMany({ where: and(eq(employees.role, "ADMIN"), eq(employees.isActive, true)), columns: { email: true } });
-    if (admins.length > 0) {
-      await notify(
-        admins.map((a) => a.email).join(", "),
-        `残業申請が届きました（${me.name}）`,
-        `申請者：${me.name}\n対象日：${fmtDateShort(workDate)} ${start}–${end}\n業務内容：${task}\n理由：${reason}\n\n${approvalsUrl() ? `承認はこちら：${approvalsUrl()}` : "承認画面で確認してください。"}`,
-      );
-    }
-  } catch (e) {
-    console.error("[notify] 管理者への申請通知に失敗しました", e);
-  }
+  await notifyAdmins(`残業申請が届きました（${me.name}）`, `申請者：${me.name}\n対象日：${fmtDateShort(workDate)} ${start}–${end}\n業務内容：${task}\n理由：${reason}`);
   revalidatePath("/", "layout");
   back("/history", "msg", "申請しました。承認されると通知が届きます。");
 }

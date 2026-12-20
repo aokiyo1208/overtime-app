@@ -5,6 +5,9 @@ import { db } from "@/lib/db";
 import { requireAdmin, requireUser } from "@/lib/session";
 import { createCorrection, createStartCancellation, decideCorrection, withdrawCorrection } from "@/lib/corrections";
 import { CorrectionError } from "@/lib/correction-validation";
+import { notifyAdmins } from "@/lib/notify-admins";
+import { fmtDateShort, hmOf, ymdOf } from "@/lib/time";
+const when = (d: Date) => `${fmtDateShort(ymdOf(d))} ${hmOf(d)}`;
 function back(path: string, kind: "msg" | "err", message: string): never { redirect(`${path}?${kind}=${encodeURIComponent(message)}`); }
 function message(error: unknown) {
   if (error instanceof CorrectionError) return error.message;
@@ -16,7 +19,10 @@ export async function submitCorrection(fd: FormData) {
   const me = await requireUser();
   const id = String(fd.get("requestId") ?? "");
   let error: string | undefined;
-  try { await createCorrection(db, me.id, id, Object.fromEntries(fd)); } catch (e) { error = message(e); }
+  try {
+    const c = await createCorrection(db, me.id, id, Object.fromEntries(fd));
+    await notifyAdmins(`打刻修正の申請が届きました（${me.name}）`, `申請者：${me.name}\n修正後の打刻：${c.proposedStartedAt ? when(c.proposedStartedAt) : "—"} 〜 ${c.proposedEndedAt ? when(c.proposedEndedAt) : "—"}（休憩 ${c.proposedBreakMinutes ?? 0}分）\n理由：${c.reason}`);
+  } catch (e) { error = message(e); }
   revalidatePath("/", "layout");
   back(pathFor(id), error ? "err" : "msg", error ?? "打刻修正を申請しました。承認されるまで打刻は変更されません。");
 }
@@ -24,7 +30,10 @@ export async function submitStartCancellation(fd: FormData) {
   const me = await requireUser();
   const id = String(fd.get("requestId") ?? "");
   let error: string | undefined;
-  try { await createStartCancellation(db, me.id, id, { reason: fd.get("reason") }); } catch (e) { error = message(e); }
+  try {
+    const c = await createStartCancellation(db, me.id, id, { reason: fd.get("reason") });
+    await notifyAdmins(`開始打刻の取消申請が届きました（${me.name}）`, `申請者：${me.name}\n取り消したい開始打刻：${c.originalStartedAt ? when(c.originalStartedAt) : "—"}\n理由：${c.reason}`);
+  } catch (e) { error = message(e); }
   revalidatePath("/", "layout");
   back(pathFor(id), error ? "err" : "msg", error ?? "開始打刻の取消を申請しました。管理者の承認後に未打刻へ戻ります。");
 }
