@@ -7,8 +7,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { overtimeRequests, timeRecords } from "@/db/schema";
 import { requireUser } from "@/lib/session";
-import { isMonthClosed } from "@/lib/payroll";
-import { excessMinutes } from "@/lib/overtime";
+import { dayTypeOf, getHolidayMap, getSettings, isMonthClosed } from "@/lib/payroll";
+import { excessMinutes, overlapsScheduledHours } from "@/lib/overtime";
 import { fmtDateShort, jstDateTime, todayYmd, ymOf } from "@/lib/time";
 import { notifyAdmins } from "@/lib/notify-admins";
 import { logChange } from "@/lib/audit";
@@ -43,6 +43,13 @@ export async function createRequest(fd: FormData) {
   let plannedEnd = jstDateTime(workDate, end);
   if (plannedEnd <= plannedStart) plannedEnd = new Date(plannedEnd.getTime() + 24 * 3600_000); // 日またぎ
   if (plannedEnd.getTime() - plannedStart.getTime() > 16 * 3600_000) back("/request", "err", "1回の申請は16時間以内にしてください。");
+
+  // 平日は所定勤務時間（9〜18時）に重なる申請を受け付けない。休日は時間帯を問わない。
+  const settings = await getSettings();
+  const holidays = await getHolidayMap(workDate, workDate);
+  if (dayTypeOf(workDate, settings, holidays) === "workday" && overlapsScheduledHours(workDate, plannedStart, plannedEnd)) {
+    back("/request", "err", "平日の9:00〜18:00は所定の勤務時間です。残業の申請は18:00以降の時間帯で出してください。");
+  }
 
   await db.transaction(async (tx) => {
     await lockMonth(tx, ymOf(workDate));

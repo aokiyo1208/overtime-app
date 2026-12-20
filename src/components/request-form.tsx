@@ -52,7 +52,7 @@ export function RequestForm({
           <input id="end" name="end" type="time" step={300} className="input mono" value={end} onChange={(e) => setEnd(e.target.value)} required />
         </div>
       </div>
-      <p className="xs muted" style={{ marginTop: -8 }}>予定 {fmt(dur)}（終了が開始より前なら翌日まで）</p>
+      <p className="xs muted" style={{ marginTop: -8 }}>予定 {fmt(dur)}（終了が開始より前なら翌日まで）。平日の9:00〜18:00は所定の勤務時間のため、18:00以降で申請してください。</p>
       <div className="field">
         <label htmlFor="task">業務内容 <span className="req">必須</span></label>
         <textarea id="task" name="task" rows={2} maxLength={200} className="textarea" placeholder="例：施工計画書の作成（△△ビル 外壁改修）" required />
