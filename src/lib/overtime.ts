@@ -12,7 +12,7 @@
 //   - 区分・月の判定は申請の対象日（workDate）で行う。日をまたいでも対象日の労働とする。
 //   - 休憩は残業開始時点からとったものとして控除する。
 
-import { jstHour } from "./time";
+import { jstDateTime, jstHour } from "./time";
 
 export type DayType = "workday" | "companyHoliday" | "legalHoliday";
 
@@ -49,6 +49,17 @@ export interface MonthTotals {
 const LEGAL_DAILY_MINUTES = 8 * 60;
 const SIXTY_HOURS = 60 * 60;
 const MINUTE = 60_000;
+
+/** 所定の勤務時間帯（9:00〜18:00）。平日はこの時間帯に残業申請を出せない。 */
+export const WORK_START_HM = "09:00";
+export const WORK_END_HM = "18:00";
+
+/** 予定が、その日の所定勤務時間（9〜18時）に1分でも重なるか */
+export function overlapsScheduledHours(workDate: string, start: Date, end: Date): boolean {
+  const winStart = jstDateTime(workDate, WORK_START_HM).getTime();
+  const winEnd = jstDateTime(workDate, WORK_END_HM).getTime();
+  return start.getTime() < winEnd && end.getTime() > winStart;
+}
 
 export function isNight(t: Date): boolean {
   const h = jstHour(t);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcMonth, effectiveInterval, excessMinutes, hourlyRate, overtimePay, type DayType, type Segment } from "./overtime";
+import { calcMonth, effectiveInterval, excessMinutes, hourlyRate, overlapsScheduledHours, overtimePay, type DayType, type Segment } from "./overtime";
 import { addDays, jstDateTime, paydayOf } from "./time";
 
 const STD = { dailyMinutes: 480, premiumForInner: false };
@@ -123,4 +123,15 @@ describe("支払日", () => {
   it("休日も避ける", () => {
     expect(paydayOf("2026-10", new Set(["2026-11-25"]))).toBe("2026-11-24");
   });
+});
+
+describe("overlapsScheduledHours（9〜18時は申請不可）", () => {
+  const d = "2026-12-21";
+  const t = (a: string, b: string) => overlapsScheduledHours(d, jstDateTime(d, a), b <= a ? jstDateTime(addDays(d, 1), b) : jstDateTime(d, b));
+  it("17:00開始は所定時間に重なる", () => expect(t("17:00", "19:00")).toBe(true));
+  it("18:00開始はOK", () => expect(t("18:00", "20:00")).toBe(false));
+  it("17:59開始は重なる", () => expect(t("17:59", "20:00")).toBe(true));
+  it("9時前に終わる早出はOK", () => expect(t("07:00", "09:00")).toBe(false));
+  it("8:00〜10:00は重なる", () => expect(t("08:00", "10:00")).toBe(true));
+  it("日またぎの深夜はOK", () => expect(t("22:00", "02:00")).toBe(false));
 });
