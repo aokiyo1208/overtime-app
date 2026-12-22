@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -47,6 +47,7 @@ describe.skipIf(!enabled)("clock correction integration (disposable loopback Pos
     await db.insert(t.salaries).values({ employeeId: "member", payType: "MONTHLY", basePay: 320000, effectiveFrom: "2026-01-01" });
     await db.insert(t.overtimeRequests).values({ id: "req", employeeId: "member", workDate: date, plannedStart: at("18:00"), plannedEnd: at("20:00"), task: "書類作成", reason: "検証", status: "APPROVED" });
   });
+  afterEach(() => { vi.useRealTimers(); });
   afterAll(async () => { const g = globalThis as unknown as { pool?: { end(): Promise<void> } }; await g.pool?.end(); });
 
   it("submits missing-both without creating actual timestamps", async () => {
@@ -196,7 +197,8 @@ describe.skipIf(!enabled)("clock correction integration (disposable loopback Pos
     expect(await redirected(() => startStamp(fd({ id: "req" })))).toContain("err="); expect(await redirected(() => endStamp(fd({ id: "req" })))).toContain("承認待ち");
   });
   it("allows normal server-time restart of same row and normal end after cancellation", async () => {
-    const d = todayYmd(); await db.update(t.overtimeRequests).set({ workDate: d, plannedStart: at("17:00", d), plannedEnd: at("19:00", d) }).where(eq(t.overtimeRequests.id, "req")); const r = await addRecord({ startedAt: at("15:37", d) });
+    const d = todayYmd(); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at("19:30", d)); // 平日9〜18時は打刻できないため、実行時刻に依存しないよう夜に固定
+    await db.update(t.overtimeRequests).set({ workDate: d, plannedStart: at("17:00", d), plannedEnd: at("19:00", d) }).where(eq(t.overtimeRequests.id, "req")); const r = await addRecord({ startedAt: at("15:37", d) });
     const c = await createStartCancellation(db, "member", "req", { reason: "誤操作" }); await decideCorrection(db, "admin", c.id, true); const oldHistory = (await history())[0];
     const before = Date.now(); const response = await redirected(() => startStamp(fd({ id: "req" }))); const after = Date.now(); expect(response).not.toContain("err="); const restarted = await actual(); expect(restarted).toMatchObject({ id: r.id, voidedAt: null, endedAt: null, corrected: false }); expect(restarted!.startedAt.getTime()).toBeGreaterThanOrEqual(before); expect(restarted!.startedAt.getTime()).toBeLessThanOrEqual(after);
     expect(await redirected(() => endStamp(fd({ id: "req", breakMinutes: "0" })))).toContain("msg="); expect((await actual())?.endedAt).toBeInstanceOf(Date); expect((await history())[0]).toEqual(oldHistory);
